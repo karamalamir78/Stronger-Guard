@@ -46,7 +46,7 @@ jobs:
           test -f "$root/app/src/main/java/com/strongerguard/app/MainActivity.kt"
           test -f "$root/app/src/main/java/com/strongerguard/app/Crypto.kt"
           test -f "$root/app/src/main/java/com/strongerguard/app/KeyStoreBox.kt"
-          cp -a "$root/." .
+          cp -an "$root/." .
           rm -rf extracted
 
       - name: Publish extracted project files to repository
@@ -77,7 +77,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
