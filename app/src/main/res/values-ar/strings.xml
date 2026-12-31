@@ -85,4 +85,10 @@
   <string name="unlock_biometric">فتح باستخدام البصمة</string>
   <string name="create_vault_first">أنشئ الخزنة باستخدام كلمة سر للبدء.</string>
   <string name="save">حفظ</string>
+  <string name="export_vault">تصدير الخزنة</string>
+  <string name="import_vault">استيراد الخزنة</string>
+  <string name="export_selected">تصدير الملفات المحددة</string>
+  <string name="export_all">تصدير جميع محتويات الخزنة</string>
+  <string name="export_success">تم تصدير النسخة الاحتياطية المشفرة بنجاح.</string>
+  <string name="import_success">تم استيراد النسخة الاحتياطية بنجاح.</string>
 </resources>
