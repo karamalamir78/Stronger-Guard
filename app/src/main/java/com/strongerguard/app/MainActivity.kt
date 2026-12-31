@@ -3,302 +3,479 @@ package com.strongerguard.app
 import android.app.*
 import android.content.*
 import android.graphics.BitmapFactory
+import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.*
 import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.*
 import android.widget.*
+import android.util.Size
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
+import javax.crypto.Cipher
 import java.io.File
 import java.util.*
+import java.util.concurrent.Executor
 
 class MainActivity : Activity() {
     companion object { private var master: ByteArray? = null }
     private val prefs by lazy { getSharedPreferences("settings", 0) }
     private val dir by lazy { File(filesDir, "vault").apply { mkdirs() } }
+    private val trash by lazy { File(dir, ".trash").apply { mkdirs() } }
+    private val handler = Handler(Looper.getMainLooper())
+    private val executor: Executor by lazy { ContextCompat.getMainExecutor(this) }
     private var picking = false
     private var busy = false
-    private var exporting: File? = null
+    private var pendingMove = false
+    private var pendingExport: List<File> = emptyList()
     private var category = "images"
-    private val handler = Handler(Looper.getMainLooper())
+    private var selecting = false
+    private val selected = linkedSetOf<File>()
+    private var inTrash = false
 
     override fun onCreate(state: Bundle?) {
-        setTheme(listOf(R.style.Emerald, R.style.Sand, R.style.Indigo)[prefs.getInt("theme", 0)])
+        setTheme(listOf(R.style.Emerald, R.style.Sand, R.style.Indigo)[prefs.getInt("theme", 0).coerceIn(0,2)])
         super.onCreate(state)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         showSplash()
     }
 
     private fun showSplash() {
-        val logo = ImageView(this).apply {
-            setImageResource(R.mipmap.ic_launcher)
-            scaleType = ImageView.ScaleType.FIT_CENTER
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(28, 28, 28, 28)
+            setBackgroundColor(0xFF173783.toInt())
         }
-        val title = TextView(this).apply {
-            text = getString(R.string.app_name); textSize = 30f; gravity = Gravity.CENTER
-            setTextColor(0xFFFFFFFF.toInt()); setTypeface(null, android.graphics.Typeface.BOLD)
-        }
-        val body = TextView(this).apply {
-            text = getString(R.string.splash_rights) + "\n" + getString(R.string.contact_email) +
-                "\n\n" + getString(R.string.splash_love) + "\n\n" +
-                getString(R.string.donate_line1) + "\n" + getString(R.string.donate_line2)
-            gravity = Gravity.CENTER; textSize = 14f; setTextColor(0xFFE7EEFF.toInt())
-        }
-        val donate = Button(this).apply { setText(R.string.buy_coffee); setOnClickListener { openCoffee() } }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setPadding(28, 32, 28, 32); setBackgroundColor(0xFF173783.toInt())
-            addView(logo, LinearLayout.LayoutParams(150, 150))
-            addView(title, LinearLayout.LayoutParams(-1, -2))
-            addView(body, LinearLayout.LayoutParams(-1, -2))
-            addView(donate, LinearLayout.LayoutParams(-1, -2))
-        })
+        root.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher); scaleType = ImageView.ScaleType.FIT_CENTER },
+            LinearLayout.LayoutParams(170,170))
+        root.addView(label(getString(R.string.app_name), 30f, true, -1))
+        root.addView(label(getString(R.string.splash_rights)+"\n"+getString(R.string.contact_email)+"\n\n"+
+            getString(R.string.splash_love)+"\n\n"+getString(R.string.donate_line1)+"\n"+getString(R.string.donate_line2),15f,false,-1))
+        root.addView(primary(R.string.buy_coffee) { openCoffee() })
+        setContentView(root)
         handler.postDelayed({ if (!isFinishing) show() }, 7000)
     }
 
-    private fun show() { if (master == null) lockScreen() else vaultScreen(); invalidateOptionsMenu() }
-
-    private fun lockScreen() {
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            hint = getString(if (KeyStoreBox(this@MainActivity).exists) R.string.password else R.string.password_new)
-        }
-        val logo = ImageView(this).apply { setImageResource(R.mipmap.ic_launcher); scaleType = ImageView.ScaleType.FIT_CENTER }
-        val name = TextView(this).apply {
-            text = getString(R.string.app_name); textSize = 27f; gravity = Gravity.CENTER
-            setTextColor(0xFFFFFFFF.toInt()); setTypeface(null, android.graphics.Typeface.BOLD)
-        }
-        val button = Button(this).apply { setText(if (KeyStoreBox(this@MainActivity).exists) R.string.unlock else R.string.create) }
-        button.setOnClickListener {
-            val pw = input.text.toString().toCharArray()
-            val box = KeyStoreBox(this)
-            if (!box.exists && pw.size < 8) return@setOnClickListener toast(R.string.short_pw)
-            work(R.string.wrong) {
-                try { master = if (box.exists) box.unlock(pw) else box.create(pw) }
-                finally { pw.fill(' ') }
-            }
-        }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(36, 40, 36, 40)
-            setBackgroundColor(0xFF173783.toInt())
-            addView(logo, LinearLayout.LayoutParams(132, 132))
-            addView(name, LinearLayout.LayoutParams(-1, -2))
-            addView(TextView(this@MainActivity).apply {
-                text = getString(R.string.vault_subtitle); gravity = Gravity.CENTER
-                textSize = 16f; setTextColor(0xFFFFFFFF.toInt())
-            }, LinearLayout.LayoutParams(-1, -2))
-            addView(input, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 30 })
-            addView(button, LinearLayout.LayoutParams(-1, -2))
-        })
+    private fun show() {
+        if (master == null) lockScreen() else addScreen()
+        invalidateOptionsMenu()
     }
 
-    private fun vaultScreen() {
-        val all = dir.listFiles()?.filter { !it.name.endsWith(".tmp") }?.sortedByDescending { it.lastModified() }.orEmpty()
-        val files = all.filter { categoryOf(it.name.substringAfter("__", it.name)) == category }
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFFF7F8FC.toInt()) }
-        val header = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(14, 10, 14, 10); setBackgroundColor(0xFF173783.toInt())
+    private fun label(text: String, size: Float, bold: Boolean, color: Int): TextView =
+        TextView(this).apply {
+            this.text=text; textSize=size; gravity=Gravity.CENTER; setTextColor(color)
+            if (bold) setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(12,12,12,12)
         }
-        header.addView(TextView(this).apply {
-            text = getString(R.string.app_name); textSize = 21f; setTextColor(-1); setTypeface(null, 1)
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(Button(this).apply { text = "⚙"; contentDescription = getString(R.string.settings); setOnClickListener { settings() } })
-        root.addView(header)
-        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        listOf("images" to R.string.photos, "videos" to R.string.videos, "files" to R.string.files).forEach { (key, label) ->
-            tabs.addView(Button(this).apply {
-                text = getString(label); isAllCaps = false
-                setOnClickListener { category = key; vaultScreen() }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        root.addView(tabs)
-        val list = ListView(this)
-        list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, files.map {
-            "🔒  " + it.name.substringAfter("__", it.name)
-        })
-        list.setOnItemClickListener { _, _, i, _ -> fileActions(files[i]) }
-        val empty = TextView(this).apply {
-            text = getString(R.string.empty); gravity = Gravity.CENTER; textSize = 17f
-        }
-        val frame = FrameLayout(this)
-        frame.addView(list); frame.addView(empty); list.emptyView = empty
-        root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(Button(this).apply {
-            setText(R.string.add); setOnClickListener { chooseImportType() }
-        })
-        root.addView(Button(this).apply {
-            setText(R.string.buy_coffee); setOnClickListener { openCoffee() }
-        })
+
+    private fun primary(id: Int, action: () -> Unit) = Button(this).apply {
+        setText(id); isAllCaps=false; setOnClickListener { action() }
+    }
+
+    private fun secondary(text: String, action: () -> Unit) = TextView(this).apply {
+        this.text=text; textSize=14f; setPadding(12,10,12,10); setTextColor(0xFF526078.toInt())
+        setOnClickListener { action() }
+    }
+
+    private fun header(title: String): LinearLayout = LinearLayout(this).apply {
+        gravity=Gravity.CENTER_VERTICAL; setPadding(12,8,12,8); setBackgroundColor(0xFF173783.toInt())
+        addView(TextView(this@MainActivity).apply {
+            text=title; textSize=20f; setTextColor(-1); setTypeface(null,1)
+        },LinearLayout.LayoutParams(0,-2,1f))
+        addView(ImageView(this@MainActivity).apply {
+            setImageResource(R.mipmap.ic_launcher); scaleType=ImageView.ScaleType.FIT_CENTER
+        },LinearLayout.LayoutParams(46,46))
+    }
+
+    private fun addScreen() {
+        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER; setPadding(24,20,24,24) }
+        val top=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+        top.addView(secondary("⚙  "+getString(R.string.settings)) { settingsScreen() },LinearLayout.LayoutParams(0,-2,1f))
+        top.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) },LinearLayout.LayoutParams(44,44))
+        root.addView(top)
+        root.addView(Space(this),LinearLayout.LayoutParams(1,0,1f))
+        root.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher); scaleType=ImageView.ScaleType.FIT_CENTER },
+            LinearLayout.LayoutParams(150,150))
+        root.addView(label(getString(R.string.app_name),27f,true,0xFF173783.toInt()))
+        root.addView(primary(R.string.add_photos_videos) { chooseMedia() },LinearLayout.LayoutParams(-1,-2))
+        root.addView(primary(R.string.add_files_folders) { chooseFilesOrFolder() },LinearLayout.LayoutParams(-1,-2))
+        root.addView(primary(R.string.open_vault) { vaultScreen() },LinearLayout.LayoutParams(-1,-2))
+        root.addView(primary(R.string.buy_coffee) { openCoffee() },LinearLayout.LayoutParams(-1,-2))
+        root.addView(Space(this),LinearLayout.LayoutParams(1,0,1f))
         setContentView(root)
     }
 
-    private fun categoryOf(name: String): String {
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        if (ext in setOf("jpg","jpeg","png","gif","webp","bmp","heic","heif")) return "images"
-        if (ext in setOf("mp4","m4v","3gp","mkv","webm","mov","avi")) return "videos"
+    private fun lockScreen() {
+        val box=KeyStoreBox(this)
+        val root=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER; setPadding(28,24,28,24)
+            setBackgroundColor(0xFF173783.toInt())
+        }
+        root.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher); scaleType=ImageView.ScaleType.FIT_CENTER },
+            LinearLayout.LayoutParams(174,174))
+        root.addView(label(getString(R.string.app_name),29f,true,-1))
+        root.addView(label(getString(R.string.vault_subtitle),16f,false,-1))
+        val password=EditText(this).apply {
+            hint=getString(R.string.password); inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val pin=EditText(this).apply {
+            hint=getString(R.string.pin); inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        if (!box.exists) {
+            root.addView(label(getString(R.string.create_vault_first),14f,false,-1))
+            root.addView(password,LinearLayout.LayoutParams(-1,-2))
+            root.addView(primary(R.string.create) {
+                val p=password.text.toString().toCharArray()
+                if(p.size<8){toast(R.string.short_pw);return@primary}
+                work(R.string.wrong){ try { master=box.create(p) } finally { p.fill(' ') } }
+            })
+        } else {
+            if (prefs.getBoolean("password_enabled",true)) {
+                root.addView(password,LinearLayout.LayoutParams(-1,-2))
+                root.addView(primary(R.string.unlock_password) {
+                    val p=password.text.toString().toCharArray()
+                    work(R.string.wrong){ try { master=box.unlock(p) } finally { p.fill(' ') } }
+                })
+            }
+            if (box.hasPin && prefs.getBoolean("pin_enabled",true)) {
+                root.addView(pin,LinearLayout.LayoutParams(-1,-2))
+                root.addView(primary(R.string.unlock_pin) {
+                    val p=pin.text.toString().toCharArray()
+                    work(R.string.wrong){ try { master=box.unlockPin(p) } finally { p.fill(' ') } }
+                })
+            }
+            if(box.hasBiometric && prefs.getBoolean("bio_enabled",true))
+                root.addView(primary(R.string.unlock_biometric) { authenticateBiometric(false) })
+        }
+        setContentView(root)
+    }
+
+    private fun chooseMedia() {
+        AlertDialog.Builder(this).setTitle(R.string.add_photos_videos).setItems(
+            arrayOf(getString(R.string.choose_photos),getString(R.string.choose_videos))
+        ){_,which->
+            val i=Intent(Intent.ACTION_OPEN_DOCUMENT).setType(if(which==0)"image/*" else "video/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true).addCategory(Intent.CATEGORY_OPENABLE)
+            pick(i,1)
+        }.show()
+    }
+
+    private fun chooseFilesOrFolder() {
+        AlertDialog.Builder(this).setTitle(R.string.add_files_folders).setItems(
+            arrayOf(getString(R.string.choose_files),getString(R.string.choose_folder))
+        ){_,which->
+            if(which==0) pick(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true).addCategory(Intent.CATEGORY_OPENABLE),1)
+            else pick(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),3)
+        }.show()
+    }
+
+    private fun vaultScreen() { inTrash=false; renderVault() }
+    private fun renderVault() {
+        val source=if(inTrash) trash else dir
+        val all=source.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }?.sortedByDescending { it.lastModified() }.orEmpty()
+        val files=if(inTrash) all else all.filter { categoryOf(displayName(it))==category }
+        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(0xFFF7F8FC.toInt()) }
+        val top=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(12,8,12,8); setBackgroundColor(0xFF173783.toInt()) }
+        top.addView(secondary("⚙") { settingsScreen() })
+        top.addView(TextView(this).apply { text=getString(if(inTrash)R.string.trash else R.string.vault); textSize=20f; setTextColor(-1) },
+            LinearLayout.LayoutParams(0,-2,1f))
+        top.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) },LinearLayout.LayoutParams(42,42))
+        root.addView(top)
+        if(inTrash) root.addView(primary(R.string.back_to_vault){vaultScreen()})
+        else {
+            val tabs=LinearLayout(this).apply { gravity=Gravity.CENTER }
+            listOf("images" to R.string.photos,"videos" to R.string.videos,"files" to R.string.files).forEach{(key,id)->
+                tabs.addView(Button(this@MainActivity).apply{text=getString(id);isAllCaps=false;setOnClickListener{category=key;selected.clear();selecting=false;renderVault()}},
+                    LinearLayout.LayoutParams(0,-2,1f))
+            }
+            root.addView(tabs)
+        }
+        val actions=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+        if(!inTrash) {
+            actions.addView(secondary(if(selecting)getString(R.string.cancel_selection) else getString(R.string.select)) {
+                selecting=!selecting;selected.clear();renderVault()
+            })
+            if(selecting) {
+                actions.addView(secondary(getString(R.string.select_all)){selected.clear();selected.addAll(files);renderVault()})
+                actions.addView(secondary(getString(R.string.delete)){confirmDelete(selected.toList())})
+                actions.addView(secondary(getString(R.string.move_to_gallery)){pendingMove=true;pendingExport=selected.toList();confirmMove()})
+            }
+        }
+        root.addView(actions)
+        val scroll=ScrollView(this)
+        val list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        files.forEach { file ->
+            val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(8,6,8,6) }
+            if(selecting) row.addView(CheckBox(this).apply {
+                isChecked=selected.contains(file);setOnCheckedChangeListener{_,checked->if(checked)selected.add(file) else selected.remove(file)}
+            })
+            val thumb=ImageView(this).apply { scaleType=ImageView.ScaleType.CENTER_CROP }
+            row.addView(thumb,LinearLayout.LayoutParams(72,72))
+            val name=TextView(this).apply { text=displayName(file);textSize=15f;setPadding(12,8,8,8) }
+            row.addView(name,LinearLayout.LayoutParams(0,-2,1f))
+            row.setOnClickListener {
+                if(selecting){if(selected.contains(file))selected.remove(file) else selected.add(file);renderVault()}
+                else fileActions(file)
+            }
+            row.setOnLongClickListener { if(!inTrash){selecting=true;selected.add(file);renderVault();true}else false }
+            list.addView(row)
+            loadThumbnail(file,thumb)
+            list.addView(View(this).apply { setBackgroundColor(0xFFE0E3EA.toInt()) },LinearLayout.LayoutParams(-1,1))
+        }
+        if(files.isEmpty()) list.addView(label(getString(R.string.empty),16f,false,0xFF333333.toInt()))
+        scroll.addView(list);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        if(!inTrash) root.addView(primary(R.string.add_more){addScreen()})
+        setContentView(root)
+    }
+
+    private fun displayName(file:File)=file.name.substringAfter("__",file.name)
+    private fun categoryOf(name:String):String {
+        val ext=name.substringAfterLast('.',"").lowercase(Locale.ROOT)
+        if(ext in setOf("jpg","jpeg","png","gif","webp","bmp","heic","heif"))return "images"
+        if(ext in setOf("mp4","m4v","3gp","mkv","webm","mov","avi"))return "videos"
         return "files"
     }
 
-    private fun chooseImportType() {
-        AlertDialog.Builder(this).setTitle(R.string.add).setItems(
-            arrayOf(getString(R.string.photos), getString(R.string.videos), getString(R.string.files))
-        ) { _, which ->
-            val type = when (which) { 0 -> "image/*"; 1 -> "video/*"; else -> "*/*" }
-            pick(Intent(Intent.ACTION_OPEN_DOCUMENT).setType(type), 1)
-        }.show()
-    }
-
-    private fun fileActions(file: File) {
-        val title = file.name.substringAfter("__", file.name)
-        val options = if (categoryOf(title) == "images" || categoryOf(title) == "videos")
-            arrayOf(getString(R.string.preview), getString(R.string.export), getString(R.string.delete))
-        else arrayOf(getString(R.string.preview), getString(R.string.export), getString(R.string.delete))
-        AlertDialog.Builder(this).setTitle(title).setItems(options) { _, which ->
-            when (which) {
-                0 -> preview(file, title)
-                1 -> export(file, title)
-                2 -> AlertDialog.Builder(this).setMessage(R.string.confirm_delete)
-                    .setPositiveButton(R.string.delete) { _, _ -> file.delete(); vaultScreen() }
-                    .setNegativeButton(android.R.string.cancel, null).show()
-            }
-        }.show()
-    }
-
-    private fun preview(file: File, name: String) {
-        val key = master?.copyOf() ?: return
-        val temp = File(cacheDir, "preview_" + UUID.randomUUID().toString())
-        work(R.string.failed) {
-            try {
-                temp.outputStream().use { Crypto.decrypt(key, file, it) }
-                runOnUiThread {
-                    if (categoryOf(name) == "images") {
-                        val bitmap = BitmapFactory.decodeFile(temp.absolutePath)
-                        if (bitmap == null) { temp.delete(); toast(R.string.preview_failed); return@runOnUiThread }
-                        val view = ImageView(this).apply { setImageBitmap(bitmap); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER }
-                        AlertDialog.Builder(this).setTitle(name).setView(view).setPositiveButton(android.R.string.ok) { _, _ -> temp.delete(); bitmap.recycle() }
-                            .setOnCancelListener { temp.delete(); bitmap.recycle() }.show()
-                    } else if (categoryOf(name) == "videos") {
-                        val video = VideoView(this).apply { setVideoPath(temp.absolutePath); setMediaController(MediaController(this@MainActivity).also { it.setAnchorView(this) }) }
-                        AlertDialog.Builder(this).setTitle(name).setView(video).setPositiveButton(android.R.string.ok) { _, _ -> video.stopPlayback(); temp.delete() }
-                            .setOnCancelListener { video.stopPlayback(); temp.delete() }.show().also { video.start() }
-                    } else {
-                        val message = TextView(this).apply {
-                            text = getString(R.string.file_preview_info) + "\n" + name + "\n" + android.text.format.Formatter.formatFileSize(this@MainActivity, temp.length())
-                            setPadding(24,24,24,24)
-                        }
-                        AlertDialog.Builder(this).setTitle(R.string.preview).setView(message)
-                            .setPositiveButton(R.string.export) { _, _ -> export(file, name) }.setNegativeButton(android.R.string.cancel, null)
-                            .setOnDismissListener { temp.delete() }.show()
-                    }
-                }
-            } finally { key.fill(0) }
-        }
-    }
-
-    private fun export(file: File, name: String) {
-        exporting = file
-        pick(Intent(Intent.ACTION_CREATE_DOCUMENT).putExtra(Intent.EXTRA_TITLE, name), 2)
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        if (master != null) menu.add(0, 3, 0, R.string.lock)
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (item.itemId == 3) { master?.fill(0); master = null; show(); return true }
-        return super.onOptionsItemSelected(item)
-    }
-
-    private fun settings() {
-        val labels = arrayOf(R.string.contact_us, R.string.rate_app, R.string.share_app, R.string.buy_coffee, R.string.about, R.string.algorithm, R.string.theme, R.string.language)
-        AlertDialog.Builder(this).setTitle(R.string.settings).setItems(labels.map { getString(it) }.toTypedArray()) { _, i ->
-            when (i) {
-                0 -> startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + getString(R.string.contact_email))))
-                1 -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName"))) }
-                2 -> {
-                    val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, getString(R.string.app_name) + " https://play.google.com/store/apps/details?id=$packageName")
-                    startActivity(Intent.createChooser(intent, getString(R.string.share_app)))
-                }
-                3 -> openCoffee()
-                4 -> AlertDialog.Builder(this).setTitle(R.string.about).setMessage(
-                    getString(R.string.app_name) + "\n" + getString(R.string.version) + " " + packageManager.getPackageInfo(packageName, 0).versionName +
-                    "\n" + getString(R.string.splash_rights) + "\n" + getString(R.string.contact_email)
-                ).setPositiveButton(android.R.string.ok, null).show()
-                5 -> choose("algo", arrayOf("AES-256", "Threefish-512", "Paranoia")) {}
-                6 -> choose("theme", arrayOf("Emerald", "Sand", "Indigo")) { recreate() }
-                else -> AlertDialog.Builder(this).setItems(arrayOf("System", "العربية", "English")) { _, n ->
-                    prefs.edit().putString("lang", arrayOf("", "ar", "en")[n]).apply(); recreate()
-                }.show()
-            }
-        }.show()
-    }
-
-    private fun openCoffee() {
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.buymeacoffee.com/")))
-    }
-
-    private fun pick(intent: Intent, code: Int) {
-        picking = true
-        startActivityForResult(intent.addCategory(Intent.CATEGORY_OPENABLE), code)
-    }
-
-    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
-        picking = false
-        if (result != RESULT_OK) return
-        val uri = data?.data ?: return
-        val key = master?.copyOf() ?: return show()
-        if (code == 1) work(R.string.failed) { try { import(uri, key) } finally { key.fill(0) } }
-        else if (code == 2) exporting?.let { f -> work(R.string.failed) {
-            try { contentResolver.openOutputStream(uri)?.use { Crypto.decrypt(key, f, it) } ?: error("Cannot open destination") }
-            finally { key.fill(0) }
-        } }
-    }
-
-    private fun import(uri: Uri, key: ByteArray) {
-        val name = contentResolver.query(uri, null, null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
-        } ?: "file"
-        val target = File(dir, "${UUID.randomUUID()}__${name.takeLast(80)}")
-        val tmp = File(dir, target.name.take(36) + ".tmp")
-        try {
-            contentResolver.openInputStream(uri)?.use { input ->
-                tmp.outputStream().use { Crypto.encrypt(prefs.getInt("algo", 0), key, input, it) }
-            } ?: error("Cannot read source")
-            check(tmp.renameTo(target))
-        } finally { tmp.delete() }
-    }
-
-    private fun work(error: Int, job: () -> Unit) {
-        if (busy) return
-        busy = true
-        toast(R.string.working)
+    private fun loadThumbnail(file:File,view:ImageView) {
+        val name=displayName(file)
+        if(categoryOf(name)=="files"){view.setImageResource(android.R.drawable.ic_menu_save);return}
         Thread {
-            val ok = runCatching(job).isSuccess
-            runOnUiThread { busy = false; if (!ok) toast(error); if (master != null) vaultScreen() }
+            val temp=File(cacheDir,"thumb_"+UUID.randomUUID())
+            try {
+                val key=master?.copyOf()?:return@Thread
+                try { temp.outputStream().use{Crypto.decrypt(key,file,it)} } finally { key.fill(0) }
+                val bitmap=if(categoryOf(name)=="images") BitmapFactory.decodeFile(temp.absolutePath)
+                    else ThumbnailUtils.createVideoThumbnail(temp,Size(180,180),null)
+                runOnUiThread { if(bitmap!=null){view.setImageBitmap(bitmap)} else view.setImageResource(android.R.drawable.ic_menu_gallery) }
+            } catch (_:Exception) { runOnUiThread{view.setImageResource(android.R.drawable.ic_menu_gallery)} }
+            finally { temp.delete() }
         }.start()
     }
 
-    override fun onStop() {
-        super.onStop()
-        if (!picking && !isChangingConfigurations) { master?.fill(0); master = null }
+    private fun fileActions(file:File) {
+        val name=displayName(file)
+        val options=if(inTrash) arrayOf(getString(R.string.restore),getString(R.string.delete_permanently))
+            else arrayOf(getString(R.string.preview),getString(R.string.move_to_trash),getString(R.string.delete_permanently),getString(R.string.move_to_gallery))
+        AlertDialog.Builder(this).setTitle(name).setItems(options){_,which->
+            if(inTrash) when(which){0->restore(file);1->confirmPermanent(listOf(file))}
+            else when(which){0->preview(file,name);1->moveToTrash(listOf(file));2->confirmPermanent(listOf(file));3->{pendingExport=listOf(file);confirmMove()}}
+        }.show()
     }
 
-    override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
-        super.onDestroy()
+    private fun preview(file:File,name:String) {
+        val key=master?.copyOf()?:return
+        val temp=File(cacheDir,"preview_"+UUID.randomUUID())
+        work(R.string.failed) {
+            try {
+                temp.outputStream().use{Crypto.decrypt(key,file,it)}
+                runOnUiThread {
+                    when(categoryOf(name)){
+                        "images"->{
+                            val bitmap=BitmapFactory.decodeFile(temp.absolutePath)
+                            if(bitmap==null){temp.delete();toast(R.string.preview_failed);return@runOnUiThread}
+                            val img=ImageView(this).apply{setImageBitmap(bitmap);adjustViewBounds=true;scaleType=ImageView.ScaleType.FIT_CENTER}
+                            AlertDialog.Builder(this).setTitle(name).setView(img).setPositiveButton(android.R.string.ok){_,_->temp.delete();bitmap.recycle()}
+                                .setOnCancelListener{temp.delete();bitmap.recycle()}.show()
+                        }
+                        "videos"->{
+                            val video=VideoView(this).apply{setVideoPath(temp.absolutePath);setMediaController(MediaController(this@MainActivity).also{it.setAnchorView(this)})}
+                            AlertDialog.Builder(this).setTitle(name).setView(video).setPositiveButton(android.R.string.ok){_,_->video.stopPlayback();temp.delete()}
+                                .setOnCancelListener{video.stopPlayback();temp.delete()}.show().also{video.start()}
+                        }
+                        else->AlertDialog.Builder(this).setTitle(name).setMessage(getString(R.string.file_preview_info)+"\n"+
+                            android.text.format.Formatter.formatFileSize(this,temp.length())).setPositiveButton(R.string.export){_,_->exportSingle(file,name)}
+                            .setNegativeButton(android.R.string.cancel,null).setOnDismissListener{temp.delete()}.show()
+                    }
+                }
+            } finally {key.fill(0)}
+        }
     }
 
-    private fun choose(key: String, choices: Array<String>, after: () -> Unit) {
-        val current = prefs.getInt(key, 0).coerceIn(0, choices.lastIndex)
-        AlertDialog.Builder(this).setTitle(if (key == "algo") R.string.algorithm else R.string.theme)
-            .setSingleChoiceItems(choices, current) { dialog, which ->
-                prefs.edit().putInt(key, which).apply()
-                dialog.dismiss()
-                after()
-            }.setNegativeButton(android.R.string.cancel, null).show()
+    private fun exportSingle(file:File,name:String){pendingExport=listOf(file);pick(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("*/*").putExtra(Intent.EXTRA_TITLE,name),2)}
+
+    private fun confirmDelete(files:List<File>) {
+        AlertDialog.Builder(this).setTitle(R.string.delete).setMessage(R.string.choose_delete_type)
+            .setPositiveButton(R.string.move_to_trash){_,_->moveToTrash(files)}
+            .setNegativeButton(R.string.delete_permanently){_,_->confirmPermanent(files)}
+            .setNeutralButton(android.R.string.cancel,null).show()
+    }
+    private fun confirmPermanent(files:List<File>) {
+        AlertDialog.Builder(this).setTitle(R.string.delete_permanently).setMessage(R.string.confirm_permanent)
+            .setPositiveButton(R.string.delete){_,_->files.forEach{it.delete()};selected.clear();renderVault()}
+            .setNegativeButton(android.R.string.cancel,null).show()
+    }
+    private fun moveToTrash(files:List<File>) {
+        files.forEach { f-> val target=File(trash,f.name); if(!f.renameTo(target)) toast(R.string.failed) }
+        selected.clear();selecting=false;renderVault()
+    }
+    private fun restore(file:File) {
+        val target=File(dir,file.name)
+        if(!file.renameTo(target))toast(R.string.failed)
+        renderVault()
+    }
+    private fun confirmMove() {
+        if(pendingExport.isEmpty())return
+        AlertDialog.Builder(this).setTitle(R.string.move_to_gallery).setMessage(R.string.confirm_move)
+            .setPositiveButton(R.string.continue_label){_,_->pick(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),4)}
+            .setNegativeButton(android.R.string.cancel,null).show()
     }
 
-    private fun toast(id: Int) = Toast.makeText(this, id, Toast.LENGTH_SHORT).show()
+    private fun settingsScreen() {
+        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        root.addView(header(getString(R.string.settings)))
+        val scroll=ScrollView(this);val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(20,16,20,16)}
+        body.addView(primary(R.string.buy_coffee){openCoffee()})
+        body.addView(label(getString(R.string.security_settings),18f,true,0xFF173783.toInt()))
+        body.addView(primary(R.string.configure_credentials){credentialSettings()})
+        body.addView(label(getString(R.string.appearance),18f,true,0xFF173783.toInt()))
+        body.addView(primary(R.string.theme){choose("theme",arrayOf("Emerald","Sand","Indigo")){recreate()}})
+        body.addView(label(getString(R.string.encryption),18f,true,0xFF173783.toInt()))
+        body.addView(primary(R.string.algorithm){choose("algo",arrayOf("AES-256","Threefish-512","Paranoia")){}})
+        body.addView(primary(R.string.trash){inTrash=true;renderVault()})
+        body.addView(label(getString(R.string.other),18f,true,0xFF173783.toInt()))
+        body.addView(primary(R.string.contact_us){startActivity(Intent(Intent.ACTION_SENDTO,Uri.parse("mailto:"+getString(R.string.contact_email))))})
+        body.addView(primary(R.string.share_app){
+            val i=Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,getString(R.string.app_name)+" https://play.google.com/store/apps/details?id=$packageName")
+            startActivity(Intent.createChooser(i,getString(R.string.share_app)))
+        })
+        body.addView(primary(R.string.about){
+            AlertDialog.Builder(this).setTitle(R.string.about).setMessage(getString(R.string.app_name)+"\n"+getString(R.string.version)+" "+
+                packageManager.getPackageInfo(packageName,0).versionName+"\n"+getString(R.string.splash_rights)+"\n"+getString(R.string.contact_email))
+                .setPositiveButton(android.R.string.ok,null).show()
+        })
+        body.addView(primary(R.string.back){addScreen()})
+        scroll.addView(body);root.addView(scroll);setContentView(root)
+    }
+
+    private fun credentialSettings() {
+        val box=KeyStoreBox(this)
+        val choices=arrayOf(getString(R.string.enable_password),getString(R.string.enable_pin),getString(R.string.enable_biometric))
+        AlertDialog.Builder(this).setTitle(R.string.configure_credentials).setItems(choices){_,which->
+            when(which){
+                0->setPassword()
+                1->setPin()
+                2->if(box.hasBiometric){box.removeBiometric();prefs.edit().putBoolean("bio_enabled",false).apply();toast(R.string.biometric_disabled)}
+                    else authenticateBiometric(true)
+            }
+        }.show()
+    }
+
+    private fun setPassword() {
+        val a=EditText(this).apply{hint= getString(R.string.password);inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD}
+        val b=EditText(this).apply{hint=getString(R.string.repeat_password);inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD}
+        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;addView(a);addView(b)}
+        AlertDialog.Builder(this).setTitle(R.string.enable_password).setView(box).setPositiveButton(R.string.save){_,_->
+            if(a.text.toString().length<8){toast(R.string.short_pw);return@setPositiveButton}
+            if(a.text.toString()!=b.text.toString()){toast(R.string.password_mismatch);return@setPositiveButton}
+            prefs.edit().putBoolean("password_enabled",true).apply();toast(R.string.password_enabled_success)
+        }.setNegativeButton(android.R.string.cancel,null).show()
+    }
+
+    private fun setPin() {
+        val a=EditText(this).apply{hint=getString(R.string.pin);inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD}
+        val b=EditText(this).apply{hint=getString(R.string.repeat_pin);inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD}
+        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;addView(a);addView(b)}
+        AlertDialog.Builder(this).setTitle(R.string.enable_pin).setView(box).setPositiveButton(R.string.save){_,_->
+            val p=a.text.toString();if(p.length !in 6..12 || p.any{!it.isDigit()}){toast(R.string.pin_length);return@setPositiveButton}
+            if(p!=b.text.toString()){toast(R.string.pin_mismatch);return@setPositiveButton}
+            val key=master?.copyOf()?:return@setPositiveButton
+            work(R.string.failed){try{KeyStoreBox(this).setPin(p.toCharArray(),key);prefs.edit().putBoolean("pin_enabled",true).apply()}finally{key.fill(0)}}
+            toast(R.string.pin_enabled_success)
+        }.setNegativeButton(android.R.string.cancel,null).show()
+    }
+
+    private fun authenticateBiometric(enroll:Boolean) {
+        val box=KeyStoreBox(this)
+        try {
+            val cipher=if(enroll)box.biometricEncryptCipher() else box.biometricDecryptCipher()
+            val prompt=BiometricPrompt(this,executor,object:BiometricPrompt.AuthenticationCallback(){
+                override fun onAuthenticationSucceeded(result:BiometricPrompt.AuthenticationResult){
+                    super.onAuthenticationSucceeded(result)
+                    val c=result.cryptoObject?.cipher?:return
+                    if(enroll){
+                        val key=master?.copyOf()?:return
+                        try{box.saveBiometric(c,key);prefs.edit().putBoolean("bio_enabled",true).apply();toast(R.string.biometric_enabled_success)}
+                        catch(_:Exception){toast(R.string.failed)}finally{key.fill(0)}
+                    }else{
+                        try{master=box.unlockBiometric(c);addScreen()}catch(_:Exception){toast(R.string.wrong)}
+                    }
+                }
+                override fun onAuthenticationError(code:Int,err:String){super.onAuthenticationError(code,err);toast(R.string.biometric_error)}
+            })
+            prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(getString(if(enroll)R.string.enable_biometric else R.string.unlock_biometric))
+                .setSubtitle(getString(R.string.biometric_subtitle)).setNegativeButtonText(getString(android.R.string.cancel)).build(),BiometricPrompt.CryptoObject(cipher))
+        }catch(_:Exception){toast(R.string.biometric_unavailable)}
+    }
+
+    private fun choose(key:String,items:Array<String>,after:()->Unit) {
+        AlertDialog.Builder(this).setTitle(if(key=="theme")R.string.theme else R.string.algorithm)
+            .setSingleChoiceItems(items,prefs.getInt(key,0)){d,n->prefs.edit().putInt(key,n).apply();d.dismiss();after()}
+            .setNegativeButton(android.R.string.cancel,null).show()
+    }
+
+    private fun openCoffee(){startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.buymeacoffee.com/")))}
+    private fun pick(intent:Intent,code:Int){picking=true;startActivityForResult(intent.addCategory(Intent.CATEGORY_OPENABLE),code)}
+
+    override fun onActivityResult(code:Int,result:Int,data:Intent?){
+        super.onActivityResult(code,result,data);picking=false
+        if(result!=RESULT_OK)return
+        val key=master?.copyOf()?:return show()
+        when(code){
+            1->{
+                val uris=mutableListOf<Uri>()
+                data?.clipData?.let{clip->for(i in 0 until clip.itemCount)uris.add(clip.getItemAt(i).uri)}
+                    ?:data?.data?.let{uris.add(it)}
+                if(uris.isNotEmpty())work(R.string.failed){try{uris.forEach{importUri(it,key)}}finally{key.fill(0)}}
+            }
+            2->{
+                val uri=data?.data?:return
+                val file=pendingExport.firstOrNull()?:return
+                work(R.string.failed){try{contentResolver.openOutputStream(uri)?.use{Crypto.decrypt(key,file,it)}?:error("No output stream")}finally{key.fill(0)}}
+            }
+            3->{
+                val uri=data?.data?:return
+                contentResolver.takePersistableUriPermission(uri,data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                work(R.string.failed){try{val tree=DocumentFile.fromTreeUri(this,uri)?:error("Invalid folder");importTree(tree,key)}finally{key.fill(0)}}
+            }
+            4->{
+                val uri=data?.data?:return
+                contentResolver.takePersistableUriPermission(uri,data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                val tree=DocumentFile.fromTreeUri(this,uri)?:return
+                work(R.string.failed){try{pendingExport.forEach{f->
+                    val name=displayName(f);val out=tree.createFile(mime(name),name)?:error("Cannot create destination")
+                    contentResolver.openOutputStream(out.uri)?.use{Crypto.decrypt(key,f,it)}?:error("Cannot open destination")
+                    f.delete()
+                }}finally{key.fill(0)}}
+            }
+        }
+    }
+
+    private fun mime(name:String):String=when(categoryOf(name)){"images"->"image/*";"videos"->"video/*";else->"*/*"}
+    private fun importUri(uri:Uri,key:ByteArray){
+        val name=contentResolver.query(uri,null,null,null,null)?.use{if(it.moveToFirst())it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))else null}?: "file"
+        val target=File(dir,"${UUID.randomUUID()}__${name.takeLast(80)}");val tmp=File(dir,target.name.take(36)+".tmp")
+        try{contentResolver.openInputStream(uri)?.use{input->tmp.outputStream().use{Crypto.encrypt(prefs.getInt("algo",0),key,input,it)}}?:error("Cannot read")
+            check(tmp.renameTo(target))}finally{tmp.delete()}
+    }
+    private fun importTree(tree:DocumentFile,key:ByteArray){
+        tree.listFiles().forEach{item->
+            if(item.isDirectory){importTree(item,key)}else if(item.isFile){
+                val name=item.name?: "file";val target=File(dir,"${UUID.randomUUID()}__${name.takeLast(80)}")
+                val tmp=File(dir,target.name.take(36)+".tmp")
+                try{contentResolver.openInputStream(item.uri)?.use{input->tmp.outputStream().use{Crypto.encrypt(prefs.getInt("algo",0),key,input,it)}}?:error("Cannot read")
+                    check(tmp.renameTo(target))}finally{tmp.delete()}
+            }
+        }
+    }
+
+    private fun work(error:Int,job:()->Unit){
+        if(busy)return;busy=true;toast(R.string.working)
+        Thread{val result=runCatching(job);runOnUiThread{busy=false;if(result.isFailure)toast(error);if(master!=null)renderVault()}}.start()
+    }
+    private fun toast(id:Int)=Toast.makeText(this,id,Toast.LENGTH_SHORT).show()
+
+    override fun onStop(){super.onStop();if(!picking&&!isChangingConfigurations){master?.fill(0);master=null}}
+    override fun onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy()}
 }
