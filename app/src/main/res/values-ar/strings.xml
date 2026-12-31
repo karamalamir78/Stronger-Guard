@@ -91,4 +91,12 @@
   <string name="export_all">تصدير جميع محتويات الخزنة</string>
   <string name="export_success">تم تصدير النسخة الاحتياطية المشفرة بنجاح.</string>
   <string name="import_success">تم استيراد النسخة الاحتياطية بنجاح.</string>
+
+  <string name="auto_lock">القفل التلقائي عند مغادرة التطبيق</string>
+  <string name="lock_immediately">فوراً</string>
+  <string name="delay_15_seconds">بعد 15 ثانية</string>
+  <string name="delay_30_seconds">بعد 30 ثانية</string>
+  <string name="delay_1_minute">بعد دقيقة واحدة</string>
+  <string name="delay_5_minutes">بعد 5 دقائق</string>
+  <string name="auto_lock_saved">تم حفظ مدة القفل التلقائي.</string>
 </resources>
