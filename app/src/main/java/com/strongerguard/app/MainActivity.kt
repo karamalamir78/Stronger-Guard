@@ -18,6 +18,9 @@ import androidx.documentfile.provider.DocumentFile
 import javax.crypto.Cipher
 import java.io.File
 import java.util.*
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import java.util.concurrent.Executor
 
 class MainActivity : FragmentActivity() {
@@ -328,6 +331,8 @@ class MainActivity : FragmentActivity() {
         root.addView(header(getString(R.string.settings)))
         val scroll=ScrollView(this);val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(20,16,20,16)}
         body.addView(primary(R.string.buy_coffee){openCoffee()})
+        body.addView(primary(R.string.export_vault){exportOptions()})
+        body.addView(primary(R.string.import_vault){pick(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),6)})
         body.addView(label(getString(R.string.security_settings),18f,true,0xFF173783.toInt()))
         body.addView(primary(R.string.configure_credentials){credentialSettings()})
         body.addView(label(getString(R.string.appearance),18f,true,0xFF173783.toInt()))
@@ -452,7 +457,76 @@ class MainActivity : FragmentActivity() {
                     f.delete()
                 }}finally{key.fill(0)}}
             }
+            5->{
+                val uri=data?.data?:return
+                work(R.string.failed,R.string.export_success){
+                    try{exportBundle(uri,pendingExport.ifEmpty{dir.listFiles()?.filter{it.isFile && it.parentFile==dir}.orEmpty()},key)}
+                    finally{key.fill(0)}
+                }
+            }
+            6->{
+                val uri=data?.data?:return
+                work(R.string.failed,R.string.import_success){
+                    try{importBundle(uri,key)}finally{key.fill(0)}
+                }
+            }
         }
+    }
+
+
+    private fun exportOptions(){
+        val choices=arrayOf(getString(R.string.export_selected),getString(R.string.export_all))
+        AlertDialog.Builder(this).setTitle(R.string.export_vault).setItems(choices){_,which->
+            val files=if(which==0)selected.toList() else dir.listFiles()?.filter{it.isFile && it.parentFile==dir}.orEmpty()
+            if(files.isEmpty()){toast(R.string.empty);return@setItems}
+            pendingExport=files
+            pick(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream")
+                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"StrongerGuard-vault.sgvault"),5)
+        }.setNegativeButton(android.R.string.cancel,null).show()
+    }
+
+    private fun exportBundle(destination:Uri,files:List<File>,key:ByteArray){
+        val zip=File(cacheDir,"vault-export-"+UUID.randomUUID()+".zip")
+        val encrypted=File(cacheDir,"vault-export-"+UUID.randomUUID()+".sgvault")
+        try{
+            ZipOutputStream(zip.outputStream().buffered()).use{out->
+                files.forEach{file->
+                    val name=displayName(file).replace("/","_").take(120)
+                    out.putNextEntry(ZipEntry(name))
+                    Crypto.decrypt(key,file,out)
+                    out.closeEntry()
+                }
+            }
+            zip.inputStream().use{input->encrypted.outputStream().use{out->Crypto.encrypt(prefs.getInt("algo",0),key,input,out)}}
+            contentResolver.openOutputStream(destination)?.use{out->encrypted.inputStream().use{it.copyTo(out)}}
+                ?:error("Unable to write encrypted backup")
+        }finally{zip.delete();encrypted.delete()}
+    }
+
+    private fun importBundle(source:Uri,key:ByteArray){
+        val encrypted=File(cacheDir,"vault-import-"+UUID.randomUUID()+".sgvault")
+        val zip=File(cacheDir,"vault-import-"+UUID.randomUUID()+".zip")
+        try{
+            contentResolver.openInputStream(source)?.use{input->encrypted.outputStream().use{input.copyTo(it)}}
+                ?:error("Unable to read backup")
+            Crypto.decrypt(key,encrypted,zip.outputStream())
+            ZipInputStream(zip.inputStream().buffered()).use{input->
+                var entry=input.nextEntry
+                while(entry!=null){
+                    if(!entry.isDirectory){
+                        val safe=entry.name.substringAfterLast('/').take(100).ifBlank{"imported-file"}
+                        val target=File(dir,UUID.randomUUID().toString()+"__"+safe)
+                        val tmp=File(cacheDir,"plain-"+UUID.randomUUID())
+                        try{
+                            tmp.outputStream().use{input.copyTo(it)}
+                            tmp.inputStream().use{plain->target.outputStream().use{Crypto.encrypt(prefs.getInt("algo",0),key,plain,it)}}
+                        }finally{tmp.delete()}
+                    }
+                    input.closeEntry()
+                    entry=input.nextEntry
+                }
+            }
+        }finally{encrypted.delete();zip.delete()}
     }
 
     private fun mime(name:String):String=when(categoryOf(name)){"images"->"image/*";"videos"->"video/*";else->"*/*"}
