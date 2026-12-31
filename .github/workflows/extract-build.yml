@@ -1,4 +1,5 @@
 name: Extract and build StrongerGuard
+run-name: StrongerGuard CI
 
 on:
   push:
