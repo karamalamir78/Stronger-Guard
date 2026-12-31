@@ -54,15 +54,11 @@ class KeyStoreBox(context: Context) {
 
     fun create(password: CharArray): ByteArray {
         val master = Crypto.random(64)
-        // Preserve the original format for existing installations.
-        val salt = Crypto.random(16)
-        val derived = Crypto.argon2(password, salt)
-        val passwordBlob = seal(SecretKeySpec(derived, "AES"), master)
-        derived.fill(0)
-        prefs.edit().putString("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
-            .putString("key", Base64.encodeToString(seal(deviceKey(), inner), Base64.NO_WRAP))
-            .putString("password_v2_salt", Base64.encodeToString(salt, Base64.NO_WRAP))
-            .putString("password_v2_blob", Base64.encodeToString(seal(deviceKey(), passwordBlob), Base64.NO_WRAP)).apply()
+        // Keep a device-bound marker for vault existence and store the
+        // password-derived wrapping slot using the same format as later changes.
+        val marker = seal(deviceKey(), master)
+        wrapCredential("password_v2", password, master)
+        prefs.edit().putString("key", Base64.encodeToString(marker, Base64.NO_WRAP)).apply()
         return master
     }
 
@@ -72,7 +68,8 @@ class KeyStoreBox(context: Context) {
         if (prefs.contains("password_v2_blob")) return unwrapCredential("password_v2", password)
         val salt = Base64.decode(prefs.getString("salt", null), Base64.NO_WRAP)
         val inner = open(deviceKey(), Base64.decode(prefs.getString("key", null), Base64.NO_WRAP))
-        return open(SecretKeySpec(Crypto.argon2(password, salt), "AES"), inner)
+        val derived = Crypto.argon2(password, salt)
+        return try { open(SecretKeySpec(derived, "AES"), inner) } finally { derived.fill(0) }
     }
 
     fun setPin(pin: CharArray, master: ByteArray) {
