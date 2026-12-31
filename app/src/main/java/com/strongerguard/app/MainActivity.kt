@@ -38,6 +38,8 @@ class MainActivity : FragmentActivity() {
     private var selecting = false
     private val selected = linkedSetOf<File>()
     private var inTrash = false
+    private var currentScreen = "splash"
+    private var settingsReturnScreen = "home"
     private val autoLockRunnable = Runnable { master?.fill(0); master = null; if (!isFinishing) lockScreen() }
 
     override fun onCreate(state: Bundle?) {
@@ -56,6 +58,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun showSplash() {
+        currentScreen = "splash"
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(28, 28, 28, 28)
             setBackgroundColor(0xFF173783.toInt())
@@ -102,6 +105,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun addScreen() {
+        currentScreen = "home"
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER; setPadding(24,20,24,24) }
         val top=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
         top.addView(secondary("⚙  "+getString(R.string.settings)) { settingsScreen() })
@@ -118,6 +122,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lockScreen() {
+        currentScreen = "lock"
         val box=KeyStoreBox(this)
         val root=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER; setPadding(28,24,28,24)
@@ -130,16 +135,25 @@ class MainActivity : FragmentActivity() {
         val password=EditText(this).apply {
             hint=getString(R.string.password); inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
+        val repeatPassword=EditText(this).apply {
+            hint=getString(R.string.repeat_password); inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
         val pin=EditText(this).apply {
             hint=getString(R.string.pin); inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
         }
         if (!box.exists) {
             root.addView(label(getString(R.string.create_vault_first),14f,false,-1))
             root.addView(password,LinearLayout.LayoutParams(-1,-2))
+            root.addView(repeatPassword,LinearLayout.LayoutParams(-1,-2))
             root.addView(primary(R.string.create) {
-                val p=password.text.toString().toCharArray()
-                if(p.size<8){toast(R.string.short_pw);return@primary}
-                work(R.string.wrong){ try { master=box.create(p) } finally { p.fill(' ') } }
+                val first=password.text.toString()
+                val second=repeatPassword.text.toString()
+                if(first.length<8){toast(R.string.short_pw);return@primary}
+                if(first!=second){toast(R.string.password_mismatch);return@primary}
+                val p=first.toCharArray()
+                work(R.string.wrong, after = { showCredentialEnrollmentChoices() }) {
+                    try { master=box.create(p) } finally { p.fill(' ') }
+                }
             })
         } else {
             if (prefs.getBoolean("password_enabled",true)) {
@@ -184,11 +198,13 @@ class MainActivity : FragmentActivity() {
 
     private fun vaultScreen() { inTrash=false; renderVault() }
     private fun renderVault() {
+        currentScreen = "vault"
         val source=if(inTrash) trash else dir
         val all=source.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }?.sortedByDescending { it.lastModified() }.orEmpty()
         val files=if(inTrash) all else all.filter { categoryOf(displayName(it))==category }
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(0xFFF7F8FC.toInt()) }
         val top=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(12,8,12,8); setBackgroundColor(0xFF173783.toInt()) }
+        top.addView(secondary("←  "+getString(R.string.back)) { navigateBack() })
         top.addView(secondary("⚙  "+getString(R.string.settings)) { settingsScreen() })
         top.addView(TextView(this).apply { text=getString(if(inTrash)R.string.trash else R.string.vault); textSize=20f; setTextColor(-1) },
             LinearLayout.LayoutParams(0,-2,1f))
@@ -333,11 +349,12 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun settingsScreen() {
+        settingsReturnScreen = currentScreen
+        currentScreen = "settings"
         val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val top=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(12,8,12,8); setBackgroundColor(0xFF173783.toInt()) }
         top.addView(TextView(this).apply { text=getString(R.string.settings); textSize=20f; setTextColor(-1) },LinearLayout.LayoutParams(0,-2,1f))
-        top.addView(secondary("⚙") { settingsScreen() })
-        top.addView(secondary(getString(R.string.back)) { addScreen() })
+        top.addView(secondary(getString(R.string.back)) { navigateBack() })
         root.addView(top)
         val scroll=ScrollView(this);val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(20,16,20,16)}
         body.addView(primary(R.string.buy_coffee){openCoffee()})
@@ -362,7 +379,7 @@ class MainActivity : FragmentActivity() {
                 packageManager.getPackageInfo(packageName,0).versionName+"\n"+getString(R.string.splash_rights)+"\n"+getString(R.string.contact_email))
                 .setPositiveButton(android.R.string.ok,null).show()
         })
-        body.addView(primary(R.string.back){addScreen()})
+        body.addView(primary(R.string.back){navigateBack()})
         scroll.addView(body);root.addView(scroll);setContentView(root)
     }
 
@@ -594,10 +611,36 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun work(error:Int,success:Int?=null,job:()->Unit){
+    private fun work(error:Int,success:Int?=null,after:(()->Unit)?=null,job:()->Unit){
         if(busy)return;busy=true;toast(R.string.working)
-        Thread{val result=runCatching(job);runOnUiThread{busy=false;if(result.isFailure)toast(error) else if(success!=null)toast(success);if(master!=null)renderVault()}}.start()
+        Thread{val result=runCatching(job);runOnUiThread{busy=false;if(result.isFailure)toast(error) else {
+            if(success!=null)toast(success)
+            if(after!=null)after.invoke() else if(master!=null)renderVault()
+        }}}.start()
     }
+
+    private fun showCredentialEnrollmentChoices() {
+        AlertDialog.Builder(this).setTitle(R.string.add_unlock_method)
+            .setMessage(R.string.add_unlock_method_message)
+            .setItems(arrayOf(getString(R.string.enable_pin),getString(R.string.enable_biometric),getString(R.string.not_now))) { _, which ->
+                when(which){0->setPin();1->authenticateBiometric(true);else->addScreen()}
+            }.setOnCancelListener { addScreen() }.show()
+    }
+
+    private fun navigateBack() {
+        when(currentScreen){
+            "settings" -> if(settingsReturnScreen=="vault")renderVault() else addScreen()
+            "vault" -> if(inTrash){vaultScreen()}else addScreen()
+            "home" -> finish()
+            else -> finish()
+        }
+    }
+
+    @Deprecated("Use OnBackPressedDispatcher")
+    override fun onBackPressed() {
+        navigateBack()
+    }
+
     private fun toast(id:Int)=Toast.makeText(this,id,Toast.LENGTH_SHORT).show()
 
     override fun onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy()}
