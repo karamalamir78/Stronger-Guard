@@ -336,6 +336,7 @@ class MainActivity : FragmentActivity() {
         val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val top=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(12,8,12,8); setBackgroundColor(0xFF173783.toInt()) }
         top.addView(TextView(this).apply { text=getString(R.string.settings); textSize=20f; setTextColor(-1) },LinearLayout.LayoutParams(0,-2,1f))
+        top.addView(secondary("⚙") { settingsScreen() })
         top.addView(secondary(getString(R.string.back)) { addScreen() })
         root.addView(top)
         val scroll=ScrollView(this);val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(20,16,20,16)}
@@ -574,7 +575,7 @@ class MainActivity : FragmentActivity() {
         }?: "file"
         val safeName=name.substringAfterLast('/').takeLast(80).ifBlank{"file"}
         val target=File(dir, UUID.randomUUID().toString()+"__"+safeName)
-        val tmp=File(cacheDir, "vault-import-"+UUID.randomUUID()+".tmp")
+        val tmp=File(dir, ".import-"+UUID.randomUUID()+".tmp")
         var committed=false
         try{
             contentResolver.openInputStream(uri)?.use{input->tmp.outputStream().use{Crypto.encrypt(prefs.getInt("algo",0),key,input,it)}}?:error("Cannot read")
