@@ -6,11 +6,11 @@ import android.graphics.BitmapFactory
 import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.*
-import android.provider.OpenableColumns\nimport android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.provider.MediaStore
 import android.text.InputType
 import android.view.*
 import android.widget.*
-import android.util.Size
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
