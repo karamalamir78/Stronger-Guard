@@ -108,6 +108,9 @@ class MainActivity : FragmentActivity() {
         currentScreen = "home"
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER; setPadding(24,20,24,24) }
         val top=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+        top.addView(secondary("←  "+getString(R.string.back)) {
+            master?.fill(0); master=null; lockScreen()
+        })
         top.addView(secondary("⚙  "+getString(R.string.settings)) { settingsScreen() })
         root.addView(top)
         root.addView(Space(this),LinearLayout.LayoutParams(1,0,1f))
