@@ -39,7 +39,8 @@ class KeyStoreBox(context: Context) {
     private fun wrapCredential(label: String, credential: CharArray, master: ByteArray) {
         val salt = Crypto.random(16)
         val derived = Crypto.argon2(credential, salt)
-        val blob = seal(SecretKeySpec(derived, "AES"), master)
+        val credentialWrapped = seal(SecretKeySpec(derived, "AES"), master)
+        val blob = seal(deviceKey(), credentialWrapped)
         derived.fill(0)
         prefs.edit().putString("${label}_salt", Base64.encodeToString(salt, Base64.NO_WRAP))
             .putString("${label}_blob", Base64.encodeToString(blob, Base64.NO_WRAP)).apply()
@@ -48,12 +49,11 @@ class KeyStoreBox(context: Context) {
         val salt = Base64.decode(prefs.getString("${label}_salt", null), Base64.NO_WRAP)
         val blob = Base64.decode(prefs.getString("${label}_blob", null), Base64.NO_WRAP)
         val derived = Crypto.argon2(credential, salt)
-        return try { open(SecretKeySpec(derived, "AES"), blob) } finally { derived.fill(0) }
+        return try { open(SecretKeySpec(derived, "AES"), open(deviceKey(), blob)) } finally { derived.fill(0) }
     }
 
     fun create(password: CharArray): ByteArray {
         val master = Crypto.random(64)
-        val inner = seal(SecretKeySpec(Crypto.argon2(password, Crypto.random(16)), "AES"), master)
         // Preserve the original format for existing installations.
         val salt = Crypto.random(16)
         val derived = Crypto.argon2(password, salt)
@@ -62,7 +62,7 @@ class KeyStoreBox(context: Context) {
         prefs.edit().putString("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
             .putString("key", Base64.encodeToString(seal(deviceKey(), inner), Base64.NO_WRAP))
             .putString("password_v2_salt", Base64.encodeToString(salt, Base64.NO_WRAP))
-            .putString("password_v2_blob", Base64.encodeToString(passwordBlob, Base64.NO_WRAP)).apply()
+            .putString("password_v2_blob", Base64.encodeToString(seal(deviceKey(), passwordBlob), Base64.NO_WRAP)).apply()
         return master
     }
 
