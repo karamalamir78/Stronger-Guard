@@ -99,4 +99,7 @@
   <string name="delay_1_minute">After 1 minute</string>
   <string name="delay_5_minutes">After 5 minutes</string>
   <string name="auto_lock_saved">Auto-lock delay saved.</string>
+  <string name="add_unlock_method">Add another unlock method</string>
+  <string name="add_unlock_method_message">Your vault has been created. You can now add a PIN or enable biometrics for quicker access, or continue later.</string>
+  <string name="not_now">Not now</string>
 </resources>
