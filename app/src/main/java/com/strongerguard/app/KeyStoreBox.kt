@@ -66,6 +66,8 @@ class KeyStoreBox(context: Context) {
         return master
     }
 
+    fun setPassword(password: CharArray, master: ByteArray) { wrapCredential("password_v2", password, master) }
+
     fun unlock(password: CharArray): ByteArray {
         if (prefs.contains("password_v2_blob")) return unwrapCredential("password_v2", password)
         val salt = Base64.decode(prefs.getString("salt", null), Base64.NO_WRAP)
