@@ -1,0 +1,20 @@
+<resources>
+  <style name="Emerald" parent="android:Theme.Material">
+    <item name="android:colorPrimary">#0F2A22</item>
+    <item name="android:colorAccent">#3DDC97</item>
+    <item name="android:windowBackground">@color/bg_emerald</item>
+  </style>
+  <style name="Sand" parent="android:Theme.Material.Light">
+    <item name="android:colorPrimary">#8A5A2B</item>
+    <item name="android:colorAccent">#B5651D</item>
+    <item name="android:windowBackground">@color/bg_sand</item>
+  </style>
+  <style name="Indigo" parent="android:Theme.Material">
+    <item name="android:colorPrimary">#26215C</item>
+    <item name="android:colorAccent">#FFB454</item>
+    <item name="android:windowBackground">@color/bg_indigo</item>
+  </style>
+  <color name="bg_emerald">#0B1512</color>
+  <color name="bg_sand">#FAF4EA</color>
+  <color name="bg_indigo">#12102B</color>
+</resources>

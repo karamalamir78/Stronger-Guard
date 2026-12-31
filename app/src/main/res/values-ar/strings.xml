@@ -1,0 +1,21 @@
+<resources>
+  <string name="app_name">StrongerGuard</string>
+  <string name="password">كلمة المرور</string>
+  <string name="password_new">كلمة مرور جديدة (8 أحرف على الأقل)</string>
+  <string name="unlock">فتح</string>
+  <string name="create">إنشاء الخزنة</string>
+  <string name="add">إضافة ملف</string>
+  <string name="lock">قفل</string>
+  <string name="settings">الإعدادات</string>
+  <string name="algorithm">التشفير</string>
+  <string name="theme">السمة</string>
+  <string name="language">اللغة</string>
+  <string name="export">تصدير</string>
+  <string name="delete">حذف</string>
+  <string name="confirm_delete">حذف هذا الملف نهائياً؟</string>
+  <string name="empty">الخزنة فارغة</string>
+  <string name="wrong">كلمة المرور خاطئة</string>
+  <string name="short_pw">كلمة المرور قصيرة</string>
+  <string name="working">جارٍ التنفيذ…</string>
+  <string name="failed">فشلت العملية</string>
+</resources>

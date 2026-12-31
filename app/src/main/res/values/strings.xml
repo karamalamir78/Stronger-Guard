@@ -1,0 +1,21 @@
+<resources>
+  <string name="app_name">StrongerGuard</string>
+  <string name="password">Password</string>
+  <string name="password_new">New password (8+ characters)</string>
+  <string name="unlock">Unlock</string>
+  <string name="create">Create vault</string>
+  <string name="add">Add file</string>
+  <string name="lock">Lock</string>
+  <string name="settings">Settings</string>
+  <string name="algorithm">Encryption</string>
+  <string name="theme">Theme</string>
+  <string name="language">Language</string>
+  <string name="export">Export</string>
+  <string name="delete">Delete</string>
+  <string name="confirm_delete">Delete this file permanently?</string>
+  <string name="empty">The vault is empty</string>
+  <string name="wrong">Wrong password</string>
+  <string name="short_pw">Password is too short</string>
+  <string name="working">Working…</string>
+  <string name="failed">Operation failed</string>
+</resources>
