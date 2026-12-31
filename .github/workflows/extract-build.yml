@@ -47,6 +47,9 @@ jobs:
           test -f "$root/app/src/main/java/com/strongerguard/app/Crypto.kt"
           test -f "$root/app/src/main/java/com/strongerguard/app/KeyStoreBox.kt"
           cp -an "$root/." .
+          # The bundled archive has an older test fixture. Keep the corrected
+          # repository test source so Java accepts the temporary-file prefix.
+          sed -i 's/createTempFile("sg", null)/createTempFile("sgt", null)/' app/src/test/java/CryptoTest.kt
           rm -rf extracted
 
       - name: Publish extracted project files to repository
