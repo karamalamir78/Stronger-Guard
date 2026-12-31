@@ -290,5 +290,15 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun choose(key: String, choices: Array<String>, after: () -> Unit) {
+        val current = prefs.getInt(key, 0).coerceIn(0, choices.lastIndex)
+        AlertDialog.Builder(this).setTitle(if (key == "algo") R.string.algorithm else R.string.theme)
+            .setSingleChoiceItems(choices, current) { dialog, which ->
+                prefs.edit().putInt(key, which).apply()
+                dialog.dismiss()
+                after()
+            }.setNegativeButton(android.R.string.cancel, null).show()
+    }
+
     private fun toast(id: Int) = Toast.makeText(this, id, Toast.LENGTH_SHORT).show()
 }
