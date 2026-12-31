@@ -12,6 +12,7 @@ import android.text.InputType
 import android.view.*
 import android.widget.*
 import androidx.biometric.BiometricPrompt
+import androidx.fragment.app.FragmentActivity
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import javax.crypto.Cipher
@@ -19,7 +20,7 @@ import java.io.File
 import java.util.*
 import java.util.concurrent.Executor
 
-class MainActivity : Activity() {
+class MainActivity : FragmentActivity() {
     companion object { private var master: ByteArray? = null }
     private val prefs by lazy { getSharedPreferences("settings", 0) }
     private val dir by lazy { File(filesDir, "vault").apply { mkdirs() } }
@@ -404,7 +405,7 @@ class MainActivity : Activity() {
                         try{master=box.unlockBiometric(c);addScreen()}catch(_:Exception){toast(R.string.wrong)}
                     }
                 }
-                override fun onAuthenticationError(code:Int,err:String){super.onAuthenticationError(code,err);toast(R.string.biometric_error)}
+                override fun onAuthenticationError(code:Int,err:CharSequence){super.onAuthenticationError(code,err);toast(R.string.biometric_error)}
             })
             prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(getString(if(enroll)R.string.enable_biometric else R.string.unlock_biometric))
                 .setSubtitle(getString(R.string.biometric_subtitle)).setNegativeButtonText(getString(android.R.string.cancel)).build(),BiometricPrompt.CryptoObject(cipher))
