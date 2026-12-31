@@ -38,12 +38,21 @@ class MainActivity : FragmentActivity() {
     private var selecting = false
     private val selected = linkedSetOf<File>()
     private var inTrash = false
+    private val autoLockRunnable = Runnable { master?.fill(0); master = null; if (!isFinishing) lockScreen() }
 
     override fun onCreate(state: Bundle?) {
         setTheme(listOf(R.style.Emerald, R.style.Sand, R.style.Indigo)[prefs.getInt("theme", 0).coerceIn(0,2)])
         super.onCreate(state)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         showSplash()
+    }
+    override fun onStart() { super.onStart(); handler.removeCallbacks(autoLockRunnable) }
+    override fun onStop() {
+        super.onStop()
+        if (!picking && !isChangingConfigurations && master != null) {
+            val delay = prefs.getInt("auto_lock_delay", 30)
+            if (delay <= 0) autoLockRunnable.run() else handler.postDelayed(autoLockRunnable, delay * 1000L)
+        }
     }
 
     private fun showSplash() {
@@ -95,13 +104,11 @@ class MainActivity : FragmentActivity() {
     private fun addScreen() {
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER; setPadding(24,20,24,24) }
         val top=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-        top.addView(secondary("⚙  "+getString(R.string.settings)) { settingsScreen() },LinearLayout.LayoutParams(0,-2,1f))
-        top.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) },LinearLayout.LayoutParams(44,44))
+        top.addView(secondary("⚙  "+getString(R.string.settings)) { settingsScreen() })
         root.addView(top)
         root.addView(Space(this),LinearLayout.LayoutParams(1,0,1f))
         root.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher); scaleType=ImageView.ScaleType.FIT_CENTER },
             LinearLayout.LayoutParams(150,150))
-        root.addView(label(getString(R.string.app_name),27f,true,0xFF173783.toInt()))
         root.addView(primary(R.string.add_photos_videos) { chooseMedia() },LinearLayout.LayoutParams(-1,-2))
         root.addView(primary(R.string.add_files_folders) { chooseFilesOrFolder() },LinearLayout.LayoutParams(-1,-2))
         root.addView(primary(R.string.open_vault) { vaultScreen() },LinearLayout.LayoutParams(-1,-2))
@@ -182,10 +189,9 @@ class MainActivity : FragmentActivity() {
         val files=if(inTrash) all else all.filter { categoryOf(displayName(it))==category }
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(0xFFF7F8FC.toInt()) }
         val top=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(12,8,12,8); setBackgroundColor(0xFF173783.toInt()) }
-        top.addView(secondary("⚙") { settingsScreen() })
-        top.addView(TextView(this).apply { text=getString(R.string.app_name)+" · "+getString(if(inTrash)R.string.trash else R.string.vault); textSize=20f; setTextColor(-1) },
+        top.addView(secondary("⚙  "+getString(R.string.settings)) { settingsScreen() })
+        top.addView(TextView(this).apply { text=getString(if(inTrash)R.string.trash else R.string.vault); textSize=20f; setTextColor(-1) },
             LinearLayout.LayoutParams(0,-2,1f))
-        top.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) },LinearLayout.LayoutParams(42,42))
         root.addView(top)
         if(inTrash) root.addView(primary(R.string.back_to_vault){vaultScreen()})
         else {
@@ -328,13 +334,17 @@ class MainActivity : FragmentActivity() {
 
     private fun settingsScreen() {
         val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-        root.addView(header(getString(R.string.settings)))
+        val top=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(12,8,12,8); setBackgroundColor(0xFF173783.toInt()) }
+        top.addView(TextView(this).apply { text=getString(R.string.settings); textSize=20f; setTextColor(-1) },LinearLayout.LayoutParams(0,-2,1f))
+        top.addView(secondary(getString(R.string.back)) { addScreen() })
+        root.addView(top)
         val scroll=ScrollView(this);val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(20,16,20,16)}
         body.addView(primary(R.string.buy_coffee){openCoffee()})
         body.addView(primary(R.string.export_vault){exportOptions()})
         body.addView(primary(R.string.import_vault){pick(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),6)})
         body.addView(label(getString(R.string.security_settings),18f,true,0xFF173783.toInt()))
         body.addView(primary(R.string.configure_credentials){credentialSettings()})
+        body.addView(primary(R.string.auto_lock){chooseAutoLockDelay()})
         body.addView(label(getString(R.string.appearance),18f,true,0xFF173783.toInt()))
         body.addView(primary(R.string.theme){choose("theme",arrayOf("Emerald","Sand","Indigo")){recreate()}})
         body.addView(label(getString(R.string.encryption),18f,true,0xFF173783.toInt()))
@@ -353,6 +363,19 @@ class MainActivity : FragmentActivity() {
         })
         body.addView(primary(R.string.back){addScreen()})
         scroll.addView(body);root.addView(scroll);setContentView(root)
+    }
+
+    private fun chooseAutoLockDelay() {
+        val values = intArrayOf(0, 15, 30, 60, 300)
+        val labels = arrayOf(getString(R.string.lock_immediately), getString(R.string.delay_15_seconds),
+            getString(R.string.delay_30_seconds), getString(R.string.delay_1_minute), getString(R.string.delay_5_minutes))
+        val selectedIndex = values.indexOf(prefs.getInt("auto_lock_delay", 30)).coerceAtLeast(0)
+        AlertDialog.Builder(this).setTitle(R.string.auto_lock)
+            .setSingleChoiceItems(labels, selectedIndex) { dialog, which ->
+                prefs.edit().putInt("auto_lock_delay", values[which]).apply()
+                dialog.dismiss()
+                toast(R.string.auto_lock_saved)
+            }.setNegativeButton(android.R.string.cancel, null).show()
     }
 
     private fun credentialSettings() {
@@ -432,9 +455,9 @@ class MainActivity : FragmentActivity() {
         val key=master?.copyOf()?:return show()
         when(code){
             1->{
-                val uris=mutableListOf<Uri>()
+                val uris=linkedSetOf<Uri>()
                 data?.clipData?.let{clip->for(i in 0 until clip.itemCount)uris.add(clip.getItemAt(i).uri)}
-                    ?:data?.data?.let{uris.add(it)}
+                data?.data?.let{uris.add(it)}
                 if(uris.isNotEmpty())work(R.string.failed){try{uris.forEach{importUri(it,key)}}finally{key.fill(0)}}
             }
             2->{
@@ -545,10 +568,19 @@ class MainActivity : FragmentActivity() {
 
     private fun mime(name:String):String=when(categoryOf(name)){"images"->"image/*";"videos"->"video/*";else->"*/*"}
     private fun importUri(uri:Uri,key:ByteArray){
-        val name=contentResolver.query(uri,null,null,null,null)?.use{if(it.moveToFirst())it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))else null}?: "file"
-        val target=File(dir,"${UUID.randomUUID()}__${name.takeLast(80)}");val tmp=File(dir,target.name.take(36)+".tmp")
-        try{contentResolver.openInputStream(uri)?.use{input->tmp.outputStream().use{Crypto.encrypt(prefs.getInt("algo",0),key,input,it)}}?:error("Cannot read")
-            check(tmp.renameTo(target))}finally{tmp.delete()}
+        val name=contentResolver.query(uri,null,null,null,null)?.use{cursor->
+            val column=cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if(cursor.moveToFirst() && column>=0) cursor.getString(column) else null
+        }?: "file"
+        val safeName=name.substringAfterLast('/').takeLast(80).ifBlank{"file"}
+        val target=File(dir, UUID.randomUUID().toString()+"__"+safeName)
+        val tmp=File(cacheDir, "vault-import-"+UUID.randomUUID()+".tmp")
+        var committed=false
+        try{
+            contentResolver.openInputStream(uri)?.use{input->tmp.outputStream().use{Crypto.encrypt(prefs.getInt("algo",0),key,input,it)}}?:error("Cannot read")
+            check(tmp.renameTo(target)){"Unable to commit imported item"}
+            committed=true
+        }finally{tmp.delete();if(!committed)target.delete()}
     }
     private fun importTree(tree:DocumentFile,key:ByteArray){
         tree.listFiles().forEach{item->
@@ -567,6 +599,5 @@ class MainActivity : FragmentActivity() {
     }
     private fun toast(id:Int)=Toast.makeText(this,id,Toast.LENGTH_SHORT).show()
 
-    override fun onStop(){super.onStop();if(!picking&&!isChangingConfigurations){master?.fill(0);master=null}}
     override fun onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy()}
 }
