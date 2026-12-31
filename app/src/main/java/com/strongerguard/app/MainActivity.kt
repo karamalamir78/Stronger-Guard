@@ -6,7 +6,7 @@ import android.graphics.BitmapFactory
 import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.*
-import android.provider.OpenableColumns
+import android.provider.OpenableColumns\nimport android.provider.MediaStore
 import android.text.InputType
 import android.view.*
 import android.widget.*
@@ -247,7 +247,7 @@ class MainActivity : Activity() {
                 val key=master?.copyOf()?:return@Thread
                 try { temp.outputStream().use{Crypto.decrypt(key,file,it)} } finally { key.fill(0) }
                 val bitmap=if(categoryOf(name)=="images") BitmapFactory.decodeFile(temp.absolutePath)
-                    else ThumbnailUtils.createVideoThumbnail(temp,Size(180,180),null)
+                    else ThumbnailUtils.createVideoThumbnail(temp.absolutePath,MediaStore.Video.Thumbnails.MINI_KIND)
                 runOnUiThread { if(bitmap!=null){view.setImageBitmap(bitmap)} else view.setImageResource(android.R.drawable.ic_menu_gallery) }
             } catch (_:Exception) { runOnUiThread{view.setImageResource(android.R.drawable.ic_menu_gallery)} }
             finally { temp.delete() }
@@ -369,7 +369,9 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(R.string.enable_password).setView(box).setPositiveButton(R.string.save){_,_->
             if(a.text.toString().length<8){toast(R.string.short_pw);return@setPositiveButton}
             if(a.text.toString()!=b.text.toString()){toast(R.string.password_mismatch);return@setPositiveButton}
-            prefs.edit().putBoolean("password_enabled",true).apply();toast(R.string.password_enabled_success)
+            val key=master?.copyOf()?:return@setPositiveButton
+            work(R.string.failed){try{KeyStoreBox(this).setPassword(a.text.toString().toCharArray(),key);prefs.edit().putBoolean("password_enabled",true).apply()}finally{key.fill(0)}}
+            toast(R.string.password_enabled_success)
         }.setNegativeButton(android.R.string.cancel,null).show()
     }
 
