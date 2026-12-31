@@ -179,7 +179,7 @@ class MainActivity : Activity() {
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(0xFFF7F8FC.toInt()) }
         val top=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(12,8,12,8); setBackgroundColor(0xFF173783.toInt()) }
         top.addView(secondary("⚙") { settingsScreen() })
-        top.addView(TextView(this).apply { text=getString(if(inTrash)R.string.trash else R.string.vault); textSize=20f; setTextColor(-1) },
+        top.addView(TextView(this).apply { text=getString(R.string.app_name)+" · "+getString(if(inTrash)R.string.trash else R.string.vault); textSize=20f; setTextColor(-1) },
             LinearLayout.LayoutParams(0,-2,1f))
         top.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) },LinearLayout.LayoutParams(42,42))
         root.addView(top)
@@ -246,7 +246,7 @@ class MainActivity : Activity() {
             try {
                 val key=master?.copyOf()?:return@Thread
                 try { temp.outputStream().use{Crypto.decrypt(key,file,it)} } finally { key.fill(0) }
-                val bitmap=if(categoryOf(name)=="images") BitmapFactory.decodeFile(temp.absolutePath)
+                val bitmap=if(categoryOf(name)=="images") BitmapFactory.decodeFile(temp.absolutePath)?.let{raw->ThumbnailUtils.extractThumbnail(raw,180,180).also{raw.recycle()}}
                     else ThumbnailUtils.createVideoThumbnail(temp.absolutePath,MediaStore.Video.Thumbnails.MINI_KIND)
                 runOnUiThread { if(bitmap!=null){view.setImageBitmap(bitmap)} else view.setImageResource(android.R.drawable.ic_menu_gallery) }
             } catch (_:Exception) { runOnUiThread{view.setImageResource(android.R.drawable.ic_menu_gallery)} }
@@ -257,10 +257,10 @@ class MainActivity : Activity() {
     private fun fileActions(file:File) {
         val name=displayName(file)
         val options=if(inTrash) arrayOf(getString(R.string.restore),getString(R.string.delete_permanently))
-            else arrayOf(getString(R.string.preview),getString(R.string.move_to_trash),getString(R.string.delete_permanently),getString(R.string.move_to_gallery))
+            else arrayOf(getString(R.string.preview),getString(R.string.delete),getString(R.string.move_to_gallery))
         AlertDialog.Builder(this).setTitle(name).setItems(options){_,which->
             if(inTrash) when(which){0->restore(file);1->confirmPermanent(listOf(file))}
-            else when(which){0->preview(file,name);1->moveToTrash(listOf(file));2->confirmPermanent(listOf(file));3->{pendingExport=listOf(file);confirmMove()}}
+            else when(which){0->preview(file,name);1->confirmDelete(listOf(file));2->{pendingExport=listOf(file);confirmMove()}}
         }.show()
     }
 
@@ -370,8 +370,8 @@ class MainActivity : Activity() {
             if(a.text.toString().length<8){toast(R.string.short_pw);return@setPositiveButton}
             if(a.text.toString()!=b.text.toString()){toast(R.string.password_mismatch);return@setPositiveButton}
             val key=master?.copyOf()?:return@setPositiveButton
-            work(R.string.failed){try{KeyStoreBox(this).setPassword(a.text.toString().toCharArray(),key);prefs.edit().putBoolean("password_enabled",true).apply()}finally{key.fill(0)}}
-            toast(R.string.password_enabled_success)
+            val credential=a.text.toString().toCharArray()
+            work(R.string.failed,R.string.password_enabled_success){try{KeyStoreBox(this).setPassword(credential,key);prefs.edit().putBoolean("password_enabled",true).apply()}finally{key.fill(0);credential.fill(' ')}}
         }.setNegativeButton(android.R.string.cancel,null).show()
     }
 
@@ -383,8 +383,8 @@ class MainActivity : Activity() {
             val p=a.text.toString();if(p.length !in 6..12 || p.any{!it.isDigit()}){toast(R.string.pin_length);return@setPositiveButton}
             if(p!=b.text.toString()){toast(R.string.pin_mismatch);return@setPositiveButton}
             val key=master?.copyOf()?:return@setPositiveButton
-            work(R.string.failed){try{KeyStoreBox(this).setPin(p.toCharArray(),key);prefs.edit().putBoolean("pin_enabled",true).apply()}finally{key.fill(0)}}
-            toast(R.string.pin_enabled_success)
+            val credential=p.toCharArray()
+            work(R.string.failed,R.string.pin_enabled_success){try{KeyStoreBox(this).setPin(credential,key);prefs.edit().putBoolean("pin_enabled",true).apply()}finally{key.fill(0);credential.fill(' ')}}
         }.setNegativeButton(android.R.string.cancel,null).show()
     }
 
@@ -472,9 +472,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun work(error:Int,job:()->Unit){
+    private fun work(error:Int,success:Int?=null,job:()->Unit){
         if(busy)return;busy=true;toast(R.string.working)
-        Thread{val result=runCatching(job);runOnUiThread{busy=false;if(result.isFailure)toast(error);if(master!=null)renderVault()}}.start()
+        Thread{val result=runCatching(job);runOnUiThread{busy=false;if(result.isFailure)toast(error) else if(success!=null)toast(success);if(master!=null)renderVault()}}.start()
     }
     private fun toast(id:Int)=Toast.makeText(this,id,Toast.LENGTH_SHORT).show()
 
