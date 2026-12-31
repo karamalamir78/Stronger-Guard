@@ -84,4 +84,5 @@
   <string name="unlock_pin">فتح باستخدام PIN</string>
   <string name="unlock_biometric">فتح باستخدام البصمة</string>
   <string name="create_vault_first">أنشئ الخزنة باستخدام كلمة سر للبدء.</string>
+  <string name="save">حفظ</string>
 </resources>
