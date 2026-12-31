@@ -1,0 +1,58 @@
+name: Extract and build StrongerGuard
+
+on:
+  push:
+    paths:
+      - "StrongerGuard-ready.zip"
+      - ".github/workflows/extract-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract project files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f StrongerGuard-ready.zip
+          unzip -q StrongerGuard-ready.zip -d extracted
+          test -d extracted/StrongerGuard
+          cp -a extracted/StrongerGuard/. .
+          rm -rf extracted
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Extract StrongerGuard Android project"
+            git push
+          fi
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Run unit tests and build debug APK
+        run: gradle testDebugUnitTest assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: StrongerGuard-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
