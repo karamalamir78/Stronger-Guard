@@ -91,4 +91,12 @@
   <string name="export_all">Export all vault contents</string>
   <string name="export_success">Encrypted vault backup exported successfully.</string>
   <string name="import_success">Vault backup imported successfully.</string>
+
+  <string name="auto_lock">Auto-lock when leaving the app</string>
+  <string name="lock_immediately">Immediately</string>
+  <string name="delay_15_seconds">After 15 seconds</string>
+  <string name="delay_30_seconds">After 30 seconds</string>
+  <string name="delay_1_minute">After 1 minute</string>
+  <string name="delay_5_minutes">After 5 minutes</string>
+  <string name="auto_lock_saved">Auto-lock delay saved.</string>
 </resources>
