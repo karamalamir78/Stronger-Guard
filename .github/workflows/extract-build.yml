@@ -1,15 +1,17 @@
 name: Extract and build StrongerGuard
-run-name: StrongerGuard CI
+run-name: StrongerGuard Android build
 
 on:
   push:
-    paths:
-      - "StrongerGuard-ready.zip"
-      - ".github/workflows/extract-build.yml"
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: strongerguard-android-build
+  cancel-in-progress: false
 
 jobs:
   extract-and-build:
@@ -20,36 +22,61 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Extract project files
+      - name: Validate and extract uploaded archive
         shell: bash
         run: |
           set -euo pipefail
-          test -f StrongerGuard-ready.zip
-          unzip -q StrongerGuard-ready.zip -d extracted
-          test -d extracted/StrongerGuard
-          cp -a extracted/StrongerGuard/. .
+          test -s StrongerGuard-ready.zip
+          unzip -tq StrongerGuard-ready.zip
           rm -rf extracted
+          mkdir extracted
+          unzip -q StrongerGuard-ready.zip -d extracted
+          root="extracted/StrongerGuard"
+          test -f "$root/settings.gradle.kts"
+          test -f "$root/build.gradle.kts"
+          test -f "$root/app/build.gradle.kts"
+          test -f "$root/app/src/main/AndroidManifest.xml"
+          test -f "$root/app/src/main/java/com/strongerguard/app/MainActivity.kt"
+          test -f "$root/app/src/main/java/com/strongerguard/app/Crypto.kt"
+          test -f "$root/app/src/main/java/com/strongerguard/app/KeyStoreBox.kt"
+          cp -a "$root/." .
+          rm -rf extracted
+
+      - name: Commit extracted project files
+        shell: bash
+        run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "Extract StrongerGuard Android project"
+            git commit -m "Add StrongerGuard Android project sources"
             git push
           fi
 
-      - name: Set up Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
 
+      - name: Verify project structure
+        run: |
+          test -f app/src/main/java/com/strongerguard/app/MainActivity.kt
+          test -f app/src/main/java/com/strongerguard/app/Crypto.kt
+          test -f app/src/main/java/com/strongerguard/app/KeyStoreBox.kt
+          test -f app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+
       - name: Run unit tests and build debug APK
-        run: gradle testDebugUnitTest assembleDebug
+        run: gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -57,3 +84,4 @@ jobs:
           name: StrongerGuard-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 14
