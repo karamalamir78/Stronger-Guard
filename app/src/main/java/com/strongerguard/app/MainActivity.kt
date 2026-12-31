@@ -509,22 +509,36 @@ class MainActivity : FragmentActivity() {
         try{
             contentResolver.openInputStream(source)?.use{input->encrypted.outputStream().use{input.copyTo(it)}}
                 ?:error("Unable to read backup")
-            Crypto.decrypt(key,encrypted,zip.outputStream())
+            zip.outputStream().use{out->Crypto.decrypt(key,encrypted,out)}
             ZipInputStream(zip.inputStream().buffered()).use{input->
                 var entry=input.nextEntry
+                var total=0L
+                var entries=0
+                val buffer=ByteArray(65536)
                 while(entry!=null){
                     if(!entry.isDirectory){
+                        entries++
+                        check(entries<=10000){"Too many archive entries"}
                         val safe=entry.name.substringAfterLast('/').take(100).ifBlank{"imported-file"}
                         val target=File(dir,UUID.randomUUID().toString()+"__"+safe)
                         val tmp=File(cacheDir,"plain-"+UUID.randomUUID())
                         try{
-                            tmp.outputStream().use{input.copyTo(it)}
+                            tmp.outputStream().use{out->
+                                while(true){
+                                    val n=input.read(buffer)
+                                    if(n<0)break
+                                    total+=n
+                                    check(total<=1024L*1024L*1024L){"Backup exceeds 1 GiB"}
+                                    out.write(buffer,0,n)
+                                }
+                            }
                             tmp.inputStream().use{plain->target.outputStream().use{Crypto.encrypt(prefs.getInt("algo",0),key,plain,it)}}
                         }finally{tmp.delete()}
                     }
                     input.closeEntry()
                     entry=input.nextEntry
                 }
+                buffer.fill(0)
             }
         }finally{encrypted.delete();zip.delete()}
     }
