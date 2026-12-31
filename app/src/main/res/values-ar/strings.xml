@@ -99,4 +99,7 @@
   <string name="delay_1_minute">بعد دقيقة واحدة</string>
   <string name="delay_5_minutes">بعد 5 دقائق</string>
   <string name="auto_lock_saved">تم حفظ مدة القفل التلقائي.</string>
+  <string name="add_unlock_method">إضافة طريقة فتح أخرى</string>
+  <string name="add_unlock_method_message">تم إنشاء الخزنة. يمكنك الآن إضافة رقم PIN أو تفعيل البصمة لفتحها بسرعة، أو المتابعة لاحقاً.</string>
+  <string name="not_now">ليس الآن</string>
 </resources>
